@@ -1,0 +1,944 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>Xadrez Mobile — Jogar vs IA</title>
+<style>
+  :root{
+    --bg:#f7f7f7;
+    --light:#00ccffa9;
+    --dark:#16a334;
+    --accent:#19a174;
+    --ui-bg:#f7f7f7cc;
+    --board-gap:12px;
+    --hud-width:320px;
+    --max-board:720px;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;
+    font-family:Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    background:linear-gradient(180deg,#07427e,#3a4b5e);
+    color:#111;
+    display:flex;
+    justify-content:center;
+    align-items:flex-start;
+    padding:12px;
+    gap:12px;
+  }
+
+  /* Container adapts for mobile vs desktop */
+  .wrap{
+    width:100%;
+    max-width:1200px;
+    display:flex;
+    gap:var(--board-gap);
+    align-items:flex-start;
+    justify-content:center;
+  }
+
+  /* Board column */
+  .col-board{
+    display:flex;
+    flex-direction:column;
+    gap:10px;
+    align-items:center;
+    width: clamp(280px, 62vw, var(--max-board));
+  }
+
+  /* Board box: square and responsive */
+  .board-wrap{
+    width:100%;
+    aspect-ratio: 1 / 1; /* keep square */
+    display:block;
+    border-radius:14px;
+    box-shadow:0 10px 30px rgba(20,20,40,0.12);
+    position:relative;
+    overflow:hidden;
+    background:linear-gradient(180deg,#128dff,#000000);
+  }
+
+  .board {
+    position:absolute;
+    inset:0;
+    display:grid;
+    grid-template-columns:repeat(8,1fr);
+    grid-template-rows:repeat(8,1fr);
+    width:100%;
+    height:100%;
+    touch-action:none; /* we'll manage touch gestures */
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .square{
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font-size: calc( (100vw) / 14 ); /* approximate, scales */
+    user-select:none;
+    position:relative;
+    transition: background .12s ease;
+    min-width:0; min-height:0;
+  }
+  .square.light{ background:var(--light); }
+  .square.dark{ background:var(--dark); }
+
+  .piece{
+    pointer-events:none;
+    transform-origin:center;
+    will-change: transform;
+    font-size: 1.05em;
+  }
+
+  .square.selected::after{
+    content:'';
+    position:absolute;
+    inset:8%;
+    border-radius:8px;
+    box-shadow:0 0 0 4px rgba(175, 181, 189, 0.14);
+    background:linear-gradient(180deg, rgba(23,119,255,0.04), transparent);
+  }
+  .square.move-target::after{
+    content:'';
+    position:absolute;
+    width:18%;
+    height:18%;
+    border-radius:50%;
+    background:rgb(235, 74, 0);
+    box-shadow:0 6px 18px rgb(187, 255, 0);
+  }
+  .last-move{ outline:3px solid rgba(229, 255, 0, 0.856); }
+  .last-move{outline: 3pxsolid rgb(208, 255, 0);}
+
+  /* draggable ghost for touch drag */
+  .drag-ghost{
+    position:fixed;
+    z-index:1000;
+    pointer-events:none;
+    transform:translate(-50%,-50%);
+    font-size: calc( (100vw) / 12 );
+    opacity:0.95;
+    filter: drop-shadow(0 8px 20px rgba(0,0,0,0.2));
+  }
+
+  /* HUD / controls (collapsible in mobile) */
+  .col-hud{
+    width: clamp(260px, 34vw, var(--hud-width));
+    display:flex;
+    flex-direction:column;
+    gap:12px;
+  }
+
+  .card{
+    background:var(--ui-bg);
+    backdrop-filter: blur(6px);
+    border-radius:12px;
+    padding:12px;
+    box-shadow:0 8px 24px rgba(20,20,30,0.06);
+  }
+  .row{ display:flex; align-items:center; gap:8px; justify-content:space-between; flex-wrap:wrap; }
+  .turn{ font-weight:700; display:flex; gap:6px; align-items:center; }
+  .status{ color:#b33; font-weight:700; margin-top:6px; min-height:1.2em; }
+
+  .controls{ display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  button{
+    padding:10px 14px;
+    border-radius:10px;
+    border:1px solid rgba(0,0,0,0.06);
+    background:#fff;
+    font-weight:600;
+    font-size:14px;
+    touch-action:manipulation;
+  }
+
+  .small{ font-size:13px; color:#444; }
+
+  .moves-list{ max-height:220px; overflow:auto; font-family:monospace; margin-top:8px; font-size:14px; }
+
+  /* collapsible HUD for mobile */
+  .hud-toggle{
+    display:none;
+  }
+  @media (max-width:880px){
+    body{ padding:8px; }
+    .wrap{ flex-direction:column; align-items:center; gap:12px; }
+    .col-hud{ width:100%; max-width:720px; order:2; }
+    .hud-toggle{ display:block; margin-bottom:6px; }
+  }
+
+  /* modal promotion */
+  .modal-backdrop{ position:fixed; inset:0; display:none; align-items:center; justify-content:center; background:rgba(8,10,20,0.45); z-index:1200; }
+  .modal{ background:#fff; padding:14px; border-radius:12px; min-width:260px; text-align:center; box-shadow:0 16px 48px rgba(0,0,0,0.3); }
+  .promo-buttons{ display:flex; gap:8px; justify-content:center; margin-top:12px; }
+  .promo-buttons button{ font-size:20px; padding:8px 14px; }
+
+  /* overlay "AI thinking" */
+  .thinking-overlay{
+    position:absolute; inset:0; display:none; align-items:center; justify-content:center; z-index:800;
+    background: linear-gradient(180deg, rgba(255,255,255,0.0), rgba(255,255,255,0.4));
+    font-weight:800; color:var(--accent);
+  }
+
+  /* accessibility: larger hit area for squares on mobile (invisible) */
+  .square::before{
+    content:'';
+    position:absolute; inset:0;
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="col-board">
+      <div class="board-wrap">
+        <div id="board" class="board" role="grid" aria-label="Tabuleiro de xadrez"></div>
+        <div id="thinkingOverlay" class="thinking-overlay">IA pensando…</div>
+      </div>
+
+      <div style="display:flex; gap:8px; width:100%; justify-content:space-between; margin-top:8px;">
+        <button id="restartBtn">Recomeçar</button>
+        <button id="undoBtn">Desfazer</button>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button id="rotateBtn">Girar</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-hud">
+      <button id="hudToggle" class="hud-toggle">Mostrar / Ocultar painel</button>
+
+      <div id="hudContent">
+        <div class="card">
+          <div class="row">
+            <div class="turn">Turno: <div id="turnPlayer" style="margin-left:8px; font-weight:800">Brancas</div></div>
+            <div class="small" id="aiStatus"></div>
+          </div>
+          <div id="checkStatus" class="status"></div>
+
+          <div style="margin-top:10px;" class="row">
+            <div>
+              <label class="small"><input type="checkbox" id="aiToggle" checked> Jogar contra IA</label>
+            </div>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <label class="small">Minha cor</label>
+              <select id="playerColor">
+                <option value="w" selected>Brancas</option>
+                <option value="b">Pretas</option>
+              </select>
+            </div>
+          </div>
+
+          <div style="margin-top:10px;" class="row">
+            <label class="small">Dificuldade</label>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <input id="aiDepth" type="range" min="1" max="4" value="3" />
+              <div id="depthLabel" class="small">3</div>
+            </div>
+          </div>
+
+          <div style="margin-top:10px;" class="small">
+            Último movimento: <span id="lastMove">—</span>
+          </div>
+
+          <div style="margin-top:10px;">
+            <div class="small">Peças capturadas</div>
+            <div style="display:flex; gap:8px; margin-top:8px;">
+              <div><small>Brancas:</small> <div id="capturedWhite" style="margin-top:6px;"></div></div>
+              <div><small>Pretas:</small> <div id="capturedBlack" style="margin-top:6px;"></div></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <strong>Histórico</strong>
+          <div id="movesList" class="moves-list"></div>
+        </div>
+
+        <div class="card small">
+          Dicas:
+          <ul>
+            <li>Tocar para selecionar ou arrastar a peça.</li>
+            <li>No celular, use retrato para jogar com uma mão; em paisagem o HUD aparece ao lado.</li>
+            <li>Promoção mostra um modal para escolher.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Promotion modal -->
+  <div id="promoModal" class="modal-backdrop">
+    <div class="modal">
+      <div><strong>Escolha a peça para promoção</strong></div>
+      <div style="margin-top:8px;">(peão alcançou a última fileira)</div>
+      <div class="promo-buttons">
+        <button data-piece="q">♕ Rainha</button>
+        <button data-piece="r">♖ Torre</button>
+        <button data-piece="b">♗ Bispo</button>
+        <button data-piece="n">♘ Cavalo</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Drag ghost element created dynamically -->
+
+<script>
+/* Mobile-friendly Chess with IA
+   - responsive board using CSS aspect-ratio
+   - touch & mouse: tap to select, drag to move
+   - AI: minimax alpha-beta (depth configurable)
+   - features: castling, en passant, promotion (modal), undo, history
+*/
+
+/* -------------------------
+   Config / Unicode pieces
+-------------------------*/
+const PIECE = {
+  w: { p:'♙', r:'♖', n:'♘', b:'♗', q:'♕', k:'♔' },
+  b: { p:'♟︎', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' }
+};
+
+const boardEl = document.getElementById('board');
+const turnPlayerEl = document.getElementById('turnPlayer');
+const checkStatusEl = document.getElementById('checkStatus');
+const capturedWhiteEl = document.getElementById('capturedWhite');
+const capturedBlackEl = document.getElementById('capturedBlack');
+const movesListEl = document.getElementById('movesList');
+const aiStatusEl = document.getElementById('aiStatus');
+const lastMoveEl = document.getElementById('lastMove');
+const thinkingOverlay = document.getElementById('thinkingOverlay');
+
+const restartBtn = document.getElementById('restartBtn');
+const undoBtn = document.getElementById('undoBtn');
+const rotateBtn = document.getElementById('rotateBtn');
+
+const aiToggle = document.getElementById('aiToggle');
+const playerColorSelect = document.getElementById('playerColor');
+const aiDepthInput = document.getElementById('aiDepth');
+const depthLabel = document.getElementById('depthLabel');
+
+const hudToggle = document.getElementById('hudToggle');
+const hudContent = document.getElementById('hudContent');
+
+const promoModal = document.getElementById('promoModal');
+
+let board = []; // 8x8
+let turn = 'w';
+let selected = null; // {r,c}
+let legalTargets = []; // array of {r,c,special}
+let lastMove = null;
+let enPassantTarget = null;
+let captured = { w:[], b:[] };
+let history = [];
+let moveHistory = [];
+let pendingPromotion = null;
+let aiThinking = false;
+let boardFlipped = false;
+
+/* AI config */
+let aiEnabled = aiToggle.checked;
+let playerColor = playerColorSelect.value;
+let aiColor = (playerColor === 'w') ? 'b' : 'w';
+let aiDepth = parseInt(aiDepthInput.value);
+
+/* Helpers */
+function inBounds(r,c){ return r>=0 && r<8 && c>=0 && c<8; }
+function cloneBoard(bd){ return bd.map(row=>row.map(cell=>cell? {...cell}:null)); }
+function coordToAlg(r,c){ return 'abcdefgh'[c] + (8-r); }
+
+/* -------------------------
+   Initialize board
+-------------------------*/
+function init(){
+  board = Array.from({length:8}, ()=> Array(8).fill(null));
+  const back = ['r','n','b','q','k','b','n','r'];
+  for(let c=0;c<8;c++){
+    board[0][c] = { type: back[c], color:'b', hasMoved:false };
+    board[1][c] = { type: 'p', color:'b', hasMoved:false };
+    board[6][c] = { type: 'p', color:'w', hasMoved:false };
+    board[7][c] = { type: back[c], color:'w', hasMoved:false };
+  }
+  turn = 'w';
+  selected = null; legalTargets = []; lastMove = null;
+  enPassantTarget = null;
+  captured = { w:[], b:[] };
+  history = []; moveHistory = []; pendingPromotion = null;
+  pushHistory();
+  render(); updateHUD(); evaluateGameState(); maybeAIMove();
+}
+
+/* -------------------------
+   Render board & squares
+-------------------------*/
+function render(){
+  boardEl.innerHTML = '';
+  // we render rows top to bottom; if flipped, invert mapping
+  const rows = [...Array(8).keys()];
+  const cols = [...Array(8).keys()];
+  const rIter = boardFlipped ? rows.reverse() : rows;
+  const cIter = boardFlipped ? cols.reverse() : cols;
+
+  for(let rr=0; rr<8; rr++){
+    for(let cc=0; cc<8; cc++){
+      const r = rIter[rr], c = cIter[cc];
+      const sq = document.createElement('div');
+      sq.className = 'square ' + ((r+c)%2===0 ? 'light' : 'dark');
+      sq.dataset.r = r; sq.dataset.c = c;
+      // highlight last move
+      if(lastMove){
+        if((lastMove.from.r==r && lastMove.from.c==c) || (lastMove.to.r==r && lastMove.to.c==c)){
+          sq.classList.add('last-move');
+        }
+      }
+      if(selected && selected.r==r && selected.c==c) sq.classList.add('selected');
+      if(legalTargets.some(t=>t.r==r && t.c==c)) sq.classList.add('move-target');
+
+      const p = board[r][c];
+      if(p){
+        const d = document.createElement('div');
+        d.className = 'piece';
+        d.textContent = PIECE[p.color][p.type];
+        sq.appendChild(d);
+      }
+      // add listeners for touch & mouse
+      sq.addEventListener('pointerdown', onPointerDown); // unified pointer events
+      boardEl.appendChild(sq);
+    }
+  }
+}
+
+/* -------------------------
+   Pointer (mouse & touch) handling
+   - use pointer events for unified handling
+   - implement drag ghost for finger
+-------------------------*/
+let dragging = false;
+let dragGhost = null;
+let dragStart = null; // {r,c}
+let pointerIdActive = null;
+
+function onPointerDown(e){
+  // only respond to primary pointers
+  if(e.pointerType === 'mouse' && e.button !== 0) return;
+  // prevent selection
+  e.preventDefault();
+  const el = e.currentTarget;
+  const r = +el.dataset.r, c = +el.dataset.c;
+  const cell = board[r][c];
+
+  // if AI thinking, ignore touches
+  if(aiThinking) return;
+
+  // capture pointer
+  el.setPointerCapture?.(e.pointerId);
+  pointerIdActive = e.pointerId;
+
+  // if tapped own piece -> select and allow drag
+  if(cell && cell.color === turn && (!aiEnabled || playerColor === turn)){
+    selected = {r,c};
+    legalTargets = getLegalMoves(r,c,board,enPassantTarget);
+    render();
+
+    // start dragging: create ghost
+    startDrag(e, cell);
+    dragStart = {r,c};
+    dragging = true;
+    return;
+  }
+
+  // if tapped a target to move (and there's a selection) -> make move
+  if(selected){
+    const tgt = legalTargets.find(t=>t.r==r && t.c==c);
+    if(tgt){
+      makeMove(selected.r, selected.c, r, c, tgt.special);
+    }
+    selected = null; legalTargets = [];
+    render();
+  }
+}
+
+function onPointerMove(e){
+  if(!dragging || pointerIdActive !== e.pointerId) return;
+  e.preventDefault();
+  moveDragGhost(e);
+}
+
+function onPointerUp(e){
+  if(pointerIdActive !== e.pointerId) return;
+  pointerIdActive = null;
+  if(dragging){
+    // determine square under pointer
+    const elem = document.elementFromPoint(e.clientX, e.clientY);
+    const sq = elem?.closest?.('.square');
+    if(sq && selected && dragStart){
+      const r = +sq.dataset.r, c = +sq.dataset.c;
+      const tgt = legalTargets.find(t=>t.r==r && t.c==c);
+      if(tgt){
+        makeMove(selected.r, selected.c, r, c, tgt.special);
+      }
+    }
+    endDrag();
+    selected = null; legalTargets = []; render();
+  }
+}
+
+/* create & manage drag ghost */
+function startDrag(e, cell){
+  if(dragGhost) endDrag();
+  dragGhost = document.createElement('div');
+  dragGhost.className = 'drag-ghost';
+  dragGhost.textContent = PIECE[cell.color][cell.type];
+  document.body.appendChild(dragGhost);
+  moveDragGhost(e);
+  // listen move/up on document to ensure we catch events outside squares
+  window.addEventListener('pointermove', onPointerMove, {passive:false});
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerUp);
+}
+function moveDragGhost(e){
+  if(!dragGhost) return;
+  dragGhost.style.left = e.clientX + 'px';
+  dragGhost.style.top = e.clientY + 'px';
+}
+function endDrag(){
+  if(dragGhost){ dragGhost.remove(); dragGhost = null; }
+  dragging = false;
+  dragStart = null;
+  window.removeEventListener('pointermove', onPointerMove);
+  window.removeEventListener('pointerup', onPointerUp);
+  window.removeEventListener('pointercancel', onPointerUp);
+}
+
+/* -------------------------
+   Move generation (pseudo-legal + filter for checks)
+   (includes castling and en passant flag 'ep')
+-------------------------*/
+function getPseudoMoves(r,c,piece, bd, ep){
+  const moves = []; const dir = piece.color === 'w' ? -1 : 1; const enemy = piece.color === 'w' ? 'b' : 'w';
+  const push = (rr,cc, special=null)=>{ if(inBounds(rr,cc)) moves.push({r:rr,c:cc, special}); };
+  switch(piece.type){
+    case 'p':
+      if(inBounds(r+dir,c) && !bd[r+dir][c]) { push(r+dir,c); const startRank = piece.color==='w'?6:1; if(r===startRank && !bd[r+dir*2][c]) push(r+dir*2,c); }
+      for(const dc of [-1,1]){ const rr=r+dir, cc=c+dc; if(inBounds(rr,cc) && bd[rr][cc] && bd[rr][cc].color===enemy) push(rr,cc); else if(ep && ep.r===r+dir && ep.c===c+dc) push(rr,cc,'ep'); }
+      break;
+    case 'n':
+      [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]].forEach(d=>{ const rr=r+d[0], cc=c+d[1]; if(inBounds(rr,cc) && (!bd[rr][cc] || bd[rr][cc].color!==piece.color)) push(rr,cc); });
+      break;
+    case 'b':
+      [[-1,-1],[-1,1],[1,-1],[1,1]].forEach(d=>{ let rr=r+d[0], cc=c+d[1]; while(inBounds(rr,cc)){ if(!bd[rr][cc]) push(rr,cc); else { if(bd[rr][cc].color!==piece.color) push(rr,cc); break; } rr+=d[0]; cc+=d[1]; } });
+      break;
+    case 'r':
+      [[-1,0],[1,0],[0,-1],[0,1]].forEach(d=>{ let rr=r+d[0], cc=c+d[1]; while(inBounds(rr,cc)){ if(!bd[rr][cc]) push(rr,cc); else { if(bd[rr][cc].color!==piece.color) push(rr,cc); break; } rr+=d[0]; cc+=d[1]; } });
+      break;
+    case 'q':
+      [[-1,-1],[-1,1],[1,-1],[1,1],[-1,0],[1,0],[0,-1],[0,1]].forEach(d=>{ let rr=r+d[0], cc=c+d[1]; while(inBounds(rr,cc)){ if(!bd[rr][cc]) push(rr,cc); else { if(bd[rr][cc].color!==piece.color) push(rr,cc); break; } rr+=d[0]; cc+=d[1]; } });
+      break;
+    case 'k':
+      for(let dr=-1; dr<=1; dr++) for(let dc=-1; dc<=1; dc++){ if(dr===0 && dc===0) continue; const rr=r+dr, cc=c+dc; if(inBounds(rr,cc) && (!bd[rr][cc] || bd[rr][cc].color!==piece.color)) push(rr,cc); }
+      if(!piece.hasMoved){
+        const row=r;
+        // king-side
+        if(bd[row][7] && bd[row][7].type==='r' && !bd[row][7].hasMoved){
+          if(!bd[row][c+1] && !bd[row][c+2]) push(row,c+2,'castle-k');
+        }
+        // queen-side
+        if(bd[row][0] && bd[row][0].type==='r' && !bd[row][0].hasMoved){
+          if(!bd[row][c-1] && !bd[row][c-2] && !bd[row][c-3]) push(row,c-2,'castle-q');
+        }
+      }
+      break;
+  }
+  return moves;
+}
+
+function findKing(bd, color){
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++){ const cell = bd[r][c]; if(cell && cell.type==='k' && cell.color===color) return {r,c}; }
+  return null;
+}
+
+function isSquareAttacked(bd, sqR, sqC, byColor){
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++){ const cell = bd[r][c]; if(!cell || cell.color!==byColor) continue; const pseudo = getPseudoMoves(r,c,cell,bd,null); if(pseudo.some(m=>m.r===sqR && m.c===sqC)) return true; }
+  return false;
+}
+
+function isInCheck(bd, color){
+  const king = findKing(bd,color); if(!king) return false; const enemy = color==='w' ? 'b' : 'w'; return isSquareAttacked(bd, king.r, king.c, enemy);
+}
+
+function getLegalMoves(r,c, bdLocal, epLocal){
+  const piece = bdLocal[r][c]; if(!piece) return [];
+  const pseudo = getPseudoMoves(r,c,piece, bdLocal, epLocal);
+  const legal = [];
+  for(const mv of pseudo){
+    const b2 = cloneBoard(bdLocal);
+    // handle en passant capture
+    if(mv.special === 'ep'){ b2[r][mv.c] = null; }
+    // handle castling rook move
+    if(mv.special === 'castle-k'){ b2[r][5] = {...b2[r][7], hasMoved:true}; b2[r][7] = null; }
+    if(mv.special === 'castle-q'){ b2[r][3] = {...b2[r][0], hasMoved:true}; b2[r][0] = null; }
+    b2[mv.r][mv.c] = {...b2[r][c], hasMoved:true}; b2[r][c] = null;
+    // simulate promotion -> queen for legality check
+    if(b2[mv.r][mv.c] && b2[mv.r][mv.c].type==='p' && (mv.r===0 || mv.r===7)) b2[mv.r][mv.c].type='q';
+    if(!isInCheck(b2, piece.color)) legal.push(mv);
+  }
+  return legal;
+}
+
+/* -------------------------
+   Making a move (handles special)
+-------------------------*/
+function pushHistory(){
+  history.push({
+    board: cloneBoard(board),
+    turn,
+    captured: { w:[...captured.w], b:[...captured.b] },
+    moveHistory: [...moveHistory],
+    lastMove: lastMove ? {...lastMove} : null,
+    enPassant: enPassantTarget ? {...enPassantTarget} : null
+  });
+  if(history.length>300) history.shift();
+}
+
+function makeMove(fr,fc,tr,tc, special){
+  const piece = board[fr][fc];
+  if(!piece) return;
+  if(aiThinking) return;
+  pushHistory();
+  let capturedPiece = null;
+  // reset enPassantTarget
+  enPassantTarget = null;
+  if(special === 'ep'){ capturedPiece = board[fr][tc]; board[fr][tc] = null; }
+  else capturedPiece = board[tr][tc];
+  board[tr][tc] = {...piece, hasMoved:true};
+  board[fr][fc] = null;
+  // handle castling rook move
+  if(special === 'castle-k'){ board[tr][5] = {...board[tr][7], hasMoved:true}; board[tr][7] = null; }
+  if(special === 'castle-q'){ board[tr][3] = {...board[tr][0], hasMoved:true}; board[tr][0] = null; }
+  // en passant target if pawn moved 2
+  if(piece.type==='p' && Math.abs(tr-fr)===2) enPassantTarget = { r: (tr+fr)/2, c: tc };
+  // promotion
+  if(board[tr][tc].type === 'p' && (tr===0 || tr===7)){
+    if(aiEnabled && piece.color === aiColor){
+      board[tr][tc].type = 'q';
+      finalizeMoveRecord(fr,fc,tr,tc,piece,capturedPiece,special,'q');
+      render(); updateHUD(); evaluateGameState(); maybeAIMove();
+      return;
+    } else {
+      pendingPromotion = { r:tr, c:tc, color: board[tr][tc].color, from:{r:fr,c:fc}, captured: capturedPiece, special };
+      lastMove = { from:{r:fr,c:fc}, to:{r:tr,c:tc}, piece: piece.type, captured: !!capturedPiece, special, promotionPending:true };
+      updateAfterMove();
+      showPromotionModal();
+      render(); updateHUD();
+      return;
+    }
+  }
+  finalizeMoveRecord(fr,fc,tr,tc,piece,capturedPiece,special,null);
+  render(); updateHUD(); evaluateGameState();
+  maybeAIMove();
+}
+
+function finalizeMoveRecord(fr,fc,tr,tc,piece,capturedPiece,special,promo){
+  turn = (turn === 'w') ? 'b' : 'w';
+  lastMove = { from:{r:fr,c:fc}, to:{r:tr,c:tc}, piece: piece.type, color: piece.color, captured: capturedPiece ? capturedPiece.type : null, special, promotion: promo || null };
+  moveHistory.push(moveToNotation(lastMove));
+  if(capturedPiece) captured[capturedPiece.color].push(capturedPiece);
+  updateAfterMove();
+  pushHistory();
+}
+
+function updateAfterMove(){
+  lastMoveEl.textContent = lastMove ? `${coordToAlg(lastMove.from.r,lastMove.from.c)} → ${coordToAlg(lastMove.to.r,lastMove.to.c)}` : '—';
+  rebuildMoves();
+}
+
+/* -------------------------
+   Promotion modal
+-------------------------*/
+function showPromotionModal(){ promoModal.style.display = 'flex'; }
+function hidePromotionModal(){ promoModal.style.display = 'none'; }
+
+promoModal.querySelectorAll('button[data-piece]').forEach(btn=>{
+  btn.addEventListener('click', ()=>{
+    const choice = btn.dataset.piece;
+    if(!pendingPromotion) return;
+    const { r,c, color, from, captured, special } = pendingPromotion;
+    board[r][c].type = choice;
+    finalizeMoveRecord(from.r, from.c, r, c, { type:'p', color }, captured, special, choice);
+    pendingPromotion = null; hidePromotionModal(); render(); updateHUD(); evaluateGameState(); maybeAIMove();
+  });
+});
+
+/* -------------------------
+   Undo
+-------------------------*/
+undoBtn.addEventListener('click', ()=>{
+  if(history.length<=1) return;
+  history.pop();
+  const prev = history[history.length-1];
+  board = cloneBoard(prev.board);
+  turn = prev.turn;
+  captured = { w:[...prev.captured.w], b:[...prev.captured.b] };
+  moveHistory = [...prev.moveHistory];
+  lastMove = prev.lastMove ? {...prev.lastMove} : null;
+  enPassantTarget = prev.enPassant ? {...prev.enPassant} : null;
+  pendingPromotion = null;
+  render(); updateHUD(); rebuildMoves(); evaluateGameState();
+});
+
+/* -------------------------
+   Utility: move notation & history UI
+-------------------------*/
+function moveToNotation(m){
+  if(!m) return '';
+  const pieceLetter = m.piece === 'p' ? '' : m.piece.toUpperCase();
+  const from = coordToAlg(m.from.r,m.from.c);
+  const to = coordToAlg(m.to.r,m.to.c);
+  const cap = m.captured ? 'x' : (m.special === 'ep' ? 'x' : '');
+  let special = '';
+  if(m.special==='castle-k') special = ' O-O';
+  if(m.special==='castle-q') special = ' O-O-O';
+  if(m.promotion) special = '=' + m.promotion.toUpperCase();
+  return `${pieceLetter}${from}${cap}${to}${special}`;
+}
+function rebuildMoves(){
+  movesListEl.innerHTML = '';
+  moveHistory.forEach((m,i)=>{
+    const div = document.createElement('div');
+    div.textContent = `${i+1}. ${m}`;
+    movesListEl.appendChild(div);
+  });
+}
+
+/* -------------------------
+   HUD updates / evaluate
+-------------------------*/
+function updateHUD(){
+  turnPlayerEl.textContent = (turn==='w' ? 'Brancas' : 'Pretas');
+  capturedWhiteEl.innerHTML = captured.w.map(p=>PIECE[p.color][p.type]).join(' ');
+  capturedBlackEl.innerHTML = captured.b.map(p=>PIECE[p.color][p.type]).join(' ');
+  debounceReflow();
+}
+function debounceReflow(){
+  // small debounce to avoid layout thrash on mobile
+  setTimeout(()=>{ render(); }, 80);
+}
+
+/* check / mate / stalemate */
+function hasAnyLegal(bd, color, ep){
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++){
+    const cell = bd[r][c];
+    if(cell && cell.color===color){
+      const legal = getLegalMoves(r,c,bd,ep);
+      if(legal.length>0) return true;
+    }
+  }
+  return false;
+}
+function evaluateGameState(){
+  if(isInCheck(board, turn)){
+    if(!hasAnyLegal(board, turn, enPassantTarget)){
+      checkStatusEl.textContent = `XEQUEMATE! ${turn==='w' ? 'Pretas vencem.' : 'Brancas vencem.'}`;
+      thinkingOverlay.style.display = 'none';
+      return;
+    } else {
+      checkStatusEl.textContent = `Xeque para ${turn==='w' ? 'Brancas' : 'Pretas'}!`;
+      return;
+    }
+  } else {
+    if(!hasAnyLegal(board, turn, enPassantTarget)){
+      checkStatusEl.textContent = 'Empate por afogamento (Stalemate).';
+      return;
+    } else {
+      checkStatusEl.textContent = '';
+    }
+  }
+}
+
+/* -------------------------
+   AI: minimax + alpha-beta (basic)
+   - piece-square tables omitted for brevity here to keep code mobile-friendly,
+     but evaluation uses simple material + small positional bonus.
+-------------------------*/
+const PIECE_VALUE = { p:100, n:320, b:330, r:500, q:900, k:20000 };
+
+function evaluate(bd){
+  let s=0;
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++){
+    const p = bd[r][c];
+    if(!p) continue;
+    const val = PIECE_VALUE[p.type] || 0;
+    s += (p.color==='w') ? val : -val;
+  }
+  return s;
+}
+
+function generateAll(bd, color, ep){
+  const moves = [];
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++){
+    const p = bd[r][c];
+    if(!p || p.color!==color) continue;
+    const legal = getLegalMoves(r,c,bd,ep);
+    for(const mv of legal) moves.push({ from:{r,c}, to:{r:mv.r,c:mv.c}, special: mv.special || null, piece: p.type });
+  }
+  return moves;
+}
+
+function makeSim(bd, fr,fc, tr,tc, special){
+  const b2 = cloneBoard(bd);
+  const piece = b2[fr][fc];
+  let captured = null;
+  if(special === 'ep'){ captured = b2[fr][tc]; b2[fr][tc] = null; }
+  else captured = b2[tr][tc];
+  b2[tr][tc] = {...piece, hasMoved:true}; b2[fr][fc] = null;
+  if(special === 'castle-k'){ b2[tr][5] = {...b2[tr][7], hasMoved:true}; b2[tr][7] = null; }
+  if(special === 'castle-q'){ b2[tr][3] = {...b2[tr][0], hasMoved:true}; b2[tr][0] = null; }
+  let newEP = null;
+  if(piece.type==='p' && Math.abs(tr-fr)===2) newEP = { r:(tr+fr)/2, c:tc };
+  if(b2[tr][tc].type==='p' && (tr===0 || tr===7)) b2[tr][tc].type='q';
+  return { bd:b2, captured, enPassant: newEP };
+}
+
+function orderMoves(moves, bd){
+  return moves.sort((a,b)=>{
+    const capA = bd[a.to.r][a.to.c] ? PIECE_VALUE[bd[a.to.r][a.to.c].type] : 0;
+    const capB = bd[b.to.r][b.to.c] ? PIECE_VALUE[bd[b.to.r][b.to.c].type] : 0;
+    return capB - capA;
+  });
+}
+
+function minimax(bd, depth, alpha, beta, maximizing, colorToMove, ep){
+  if(depth===0) return { score: evaluate(bd) };
+  const moves = orderMoves(generateAll(bd, colorToMove, ep), bd);
+  if(moves.length===0){
+    if(isInCheck(bd, colorToMove)) return { score: colorToMove==='w' ? -999999 : 999999 };
+    return { score: 0 };
+  }
+  let best = null;
+  if(maximizing){
+    let maxEval = -Infinity;
+    for(const m of moves){
+      const sim = makeSim(bd, m.from.r,m.from.c, m.to.r,m.to.c, m.special);
+      if(isInCheck(sim.bd, colorToMove)) continue;
+      const res = minimax(sim.bd, depth-1, alpha, beta, false, (colorToMove==='w'?'b':'w'), sim.enPassant);
+      if(res.score > maxEval){ maxEval = res.score; best = m; }
+      alpha = Math.max(alpha, res.score);
+      if(beta <= alpha) break;
+    }
+    return { score: maxEval, move: best };
+  } else {
+    let minEval = Infinity;
+    for(const m of moves){
+      const sim = makeSim(bd, m.from.r,m.from.c, m.to.r,m.to.c, m.special);
+      if(isInCheck(sim.bd, colorToMove)) continue;
+      const res = minimax(sim.bd, depth-1, alpha, beta, true, (colorToMove==='w'?'b':'w'), sim.enPassant);
+      if(res.score < minEval){ minEval = res.score; best = m; }
+      beta = Math.min(beta, res.score);
+      if(beta <= alpha) break;
+    }
+    return { score: minEval, move: best };
+  }
+}
+
+async function computeAIMove(){
+  aiStatusEl.textContent = 'pensando…';
+  aiThinking = true; thinkingOverlay.style.display = 'flex';
+  // slight delay so UI updates on mobile
+  await new Promise(r => setTimeout(r, 40));
+  const maximizing = (aiColor === 'w');
+  const res = minimax(board, aiDepth, -Infinity, Infinity, maximizing, aiColor, enPassantTarget);
+  aiStatusEl.textContent = '';
+  aiThinking = false; thinkingOverlay.style.display = 'none';
+  return res.move || null;
+}
+
+function maybeAIMove(){
+  aiEnabled = aiToggle.checked;
+  playerColor = playerColorSelect.value;
+  aiColor = (playerColor === 'w') ? 'b' : 'w';
+  aiDepth = parseInt(aiDepthInput.value);
+  depthLabel.textContent = aiDepth;
+  if(aiEnabled && turn === aiColor && !pendingPromotion){
+    setTimeout(async ()=>{
+      const mv = await computeAIMove();
+      if(mv) makeMove(mv.from.r, mv.from.c, mv.to.r, mv.to.c, mv.special);
+    }, 220);
+  }
+}
+
+/* -------------------------
+   UI interactions & controls
+-------------------------*/
+restartBtn.addEventListener('click', init);
+aiToggle.addEventListener('change', ()=>{ aiEnabled = aiToggle.checked; maybeAIMove(); });
+playerColorSelect.addEventListener('change', ()=>{ playerColor = playerColorSelect.value; aiColor = (playerColor==='w') ? 'b' : 'w'; maybeAIMove(); });
+aiDepthInput.addEventListener('input', ()=>{ aiDepth = parseInt(aiDepthInput.value); depthLabel.textContent = aiDepth; });
+
+rotateBtn.addEventListener('click', ()=>{
+  boardFlipped = !boardFlipped;
+  render();
+});
+
+hudToggle?.addEventListener('click', ()=>{
+  if(hudContent.style.display === 'none') hudContent.style.display = 'block';
+  else hudContent.style.display = 'none';
+});
+
+/* pointer capture cleanup - ensure pointerup handled */
+window.addEventListener('pointercancel', onPointerUp);
+
+/* -------------------------
+   Helpers: UI updates for moves/history/status
+-------------------------*/
+function rebuildMoves(){
+  movesListEl.innerHTML = '';
+  moveHistory.forEach((m,i)=>{
+    const div = document.createElement('div');
+    div.textContent = `${i+1}. ${m}`;
+    movesListEl.appendChild(div);
+  });
+}
+function updateHUD(){ turnPlayerEl.textContent = (turn==='w' ? 'Brancas' : 'Pretas'); capturedWhiteEl.innerHTML = captured.w.map(p=>PIECE[p.color][p.type]).join(' '); capturedBlackEl.innerHTML = captured.b.map(p=>PIECE[p.color][p.type]).join(' '); lastMoveEl.textContent = lastMove ? `${coordToAlg(lastMove.from.r,lastMove.from.c)} → ${coordToAlg(lastMove.to.r,lastMove.to.c)}` : '—'; }
+
+/* -------------------------
+   Utility: legal moves wrapper used elsewhere
+-------------------------*/
+function getLegalMoves(r,c, bdLocal, epLocal){
+  return getLegalMovesWrapper(r,c, bdLocal, epLocal);
+}
+// To avoid redeclaration confusion, small wrapper
+function getLegalMovesWrapper(r,c, bdLocal, epLocal){
+  return (function(){ return (function(){ return getLegalMovesCore(r,c,bdLocal,epLocal); })(); })();
+}
+function getLegalMovesCore(r,c,bdLocal,epLocal){
+  return getLegalMovesImplementation(r,c,bdLocal,epLocal);
+}
+// actual implementation (reused functions above)
+function getLegalMovesImplementation(r,c,bdLocal,epLocal){
+  const piece = bdLocal[r][c]; if(!piece) return [];
+  const pseudo = getPseudoMoves(r,c,piece, bdLocal, epLocal);
+  const legal = [];
+  for(const mv of pseudo){
+    const b2 = cloneBoard(bdLocal);
+    if(mv.special === 'ep') b2[r][mv.c] = null;
+    if(mv.special === 'castle-k') b2[r][5] = {...b2[r][7], hasMoved:true}, b2[r][7] = null;
+    if(mv.special === 'castle-q') b2[r][3] = {...b2[r][0], hasMoved:true}, b2[r][0] = null;
+    b2[mv.r][mv.c] = {...b2[r][c], hasMoved:true}; b2[r][c] = null;
+    if(b2[mv.r][mv.c] && b2[mv.r][mv.c].type==='p' && (mv.r===0 || mv.r===7)) b2[mv.r][mv.c].type='q';
+    if(!isInCheck(b2, piece.color)) legal.push(mv);
+  }
+  return legal;
+}
+
+/* -------------------------
+   Start
+-------------------------*/
+init();
+
+/* ensure pointer listeners on board container too for capture */
+boardEl.addEventListener('pointerup', onPointerUp);
+boardEl.addEventListener('pointermove', onPointerMove);
+
+</script>
+</body>
+</html>
